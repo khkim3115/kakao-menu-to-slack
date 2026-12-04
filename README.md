@@ -61,6 +61,9 @@ gh repo create kakao-menu-to-slack --public --source=. --push
 레포 → **Settings → Secrets and variables → Actions → New repository secret**
 - Name: `SLACK_WEBHOOK_URL`
 - Value: 1번에서 복사한 Webhook URL
+- (선택) `SLACK_WEBHOOK_URL_TEST`: 나와의 대화 웹훅. test 실행 결과와 메뉴봇 오류 경고가 여기로 감.
+  없으면 오류 경고는 보내지 않고 Actions 로그에만 남음(공개 채널에는 오류를 보내지 않음).
+  오류 경고는 09시(전송 시작) 이후이고 오늘 메뉴를 아직 안 보낸 경우에만 감.
 
 ### 4. 배선 테스트 (즉시)
 레포 → **Actions → kakao-menu-to-slack → Run workflow** → **test = `true`** 로 실행.
@@ -198,7 +201,7 @@ KNOWN_LOGOS = [
    ⓪ 유료 Apify 호출 "전에" 무료 가드로 단락(비용 최소화):
       주말·공휴일 / 오늘 이미 전송(하루 1건 캡) / KST 09시 이전이면 → Apify 호출 없이 종료
    ① Apify 동기 호출 1번 → 최근 게시물 JSON 배열 (유료 호출)
-      인스타 차단·오류면 폴백 Actor 로 1번 더 → 둘 다 실패하면 채널에 하루 1회 안내 후 종료
+      인스타 차단·오류면 폴백 Actor 로 1번 더 → 둘 다 실패하면 나와의 대화에 하루 1회 안내 후 종료
    ② 메뉴판 선별: type∈{Image,Sidecar} + 오늘(KST) 날짜 + 캡션 매치 + 이미지 존재 → 최신 1건
       (음식사진·공지·영상·어제 게시물은 자동 전송 안 함)
    ③ shortcode 가 직전 전송분과 다르면 → Slack 전송(제목 + IG permalink + 이미지)
@@ -217,7 +220,7 @@ KNOWN_LOGOS = [
 | 게시물 있음 | 정상 | 그대로 메뉴판 선별 |
 | `no_items` + `requestErrorMessages` **0건** | 기간 내 게시물 없음(예: 월요일 아침 주말 공백) | 폴백 없이 skip(과금 절약) |
 | `no_items` + `requestErrorMessages` **있음** / 예외 | 차단·오류 | **폴백** `apify/instagram-profile-scraper` 의 `latestPosts`(최근 12개) |
-| 폴백도 실패 | 수집 불가 | 채널에 **하루 1회** "인스타에서 직접 확인" 안내 + Actions `::error` 주석 |
+| 폴백도 실패 | 수집 불가 | 나와의 대화(`SLACK_WEBHOOK_URL_TEST`)에 **하루 1회** "인스타에서 직접 확인" 안내 + Actions `::error` 주석. 공개 채널에는 보내지 않음(2026-12-04 변경) |
 
 - 실패 안내 기록(`last_alert_kst`)은 state 에 남기고 기존 전송 기록은 보존한다 → 같은 날 재안내는
   없고, 나중에 복구되면 그날 메뉴는 정상 전송된다. 기록이 커밋되도록 이 경우는 exit 0 으로 끝난다.
@@ -234,6 +237,7 @@ KNOWN_LOGOS = [
    - (선택) `APIFY_TOKEN_TEST` — Run workflow `test=true` 시 이 토큰을 우선 사용(운영 크레딧 보호).
      없으면 `APIFY_TOKEN` 으로 폴백.
    - (기존) `SLACK_WEBHOOK_URL_TEST` — test 실행은 나와의 대화로 전송(공유 채널 스팸 방지).
+     수집 실패 안내도 여기로 감. 없으면 안내는 보내지 않고 Actions 로그에만 남음.
 3. **배선 테스트**: 레포 → Actions → **byeolsikdang-menu-to-slack → Run workflow → test = `true`**.
    오늘 메뉴판(없으면 최신 이미지)이 (테스트 웹훅으로) 도착하면 Apify·파싱·전송 경로 정상.
 4. **cron-job.org 잡 등록**(필수): GitHub cron 단독으로는 발화가 안 되는 날이 있다 —

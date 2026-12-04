@@ -6,7 +6,8 @@
 동작 원리:
   0) 주말·한국 공휴일이면 즉시 종료한다(식당이 휴일에 이미지를 바꿔도 전송 안 함).
   1) 공개 API(로그인 불필요)에서 현재 채널 프로필 이미지를 읽는다.
-     일시 무응답에 대비해 2회 재시도함. 끝내 실패하면 오늘 메뉴를 아직 안 보낸 경우에만 Slack 경고.
+     일시 무응답에 대비해 2회 재시도함. 끝내 실패하면 전송 시각(9시) 이후이고
+     오늘 메뉴를 아직 안 보낸 경우에만 나와의 대화로 경고(공개 채널에는 보내지 않음).
   2) 회사 로고(등록된 목록)면 무시한다(= 메뉴 아님).
   3) 직전에 보낸 이미지와 다른 새 이미지면 = 오늘의 메뉴 → Slack 전송 후 상태 저장.
      단, 오늘 이미 보냈으면 이미지가 또 바뀌어도 보내지 않는다(하루 1건).
@@ -23,6 +24,8 @@
 환경변수:
   SLACK_WEBHOOK_URL   (필수)  Slack Incoming Webhook URL
                               (워크플로 test 모드에서는 SLACK_WEBHOOK_URL_TEST=나와의 대화 로 주입)
+  SLACK_ALERT_WEBHOOK_URL (선택) 오류 경고 전용 웹훅. 워크플로는 늘 SLACK_WEBHOOK_URL_TEST(나와의 대화)를 주입.
+                              없으면 경고를 보내지 않음(공개 채널로 돌려 보내지 않음)
   CHANNEL_ID          (선택)  기본 "_xjxoPlG"
   TEST_MODE           (선택)  "1"이면 로고/중복/주말·공휴일 필터를 무시하고 현재 이미지를 강제 전송(배선 점검용)
   GITHUB_ACTIONS,
@@ -326,11 +329,14 @@ def post_slack(img, note=None, hosted_url=None):
 
 
 def alert_slack(msg):
-    """오류를 1회만 가볍게 알림(실패해도 무시)."""
+    """오류를 1회만 가볍게 알림(실패해도 무시).
+    공개 채널이 아닌 SLACK_ALERT_WEBHOOK_URL(나와의 대화)로만 보냄. 없으면 로그만 남김."""
+    webhook = os.environ.get("SLACK_ALERT_WEBHOOK_URL")
+    if not webhook:
+        print("[warn] SLACK_ALERT_WEBHOOK_URL 미설정 → 경고 전송 생략", file=sys.stderr)
+        return
     try:
-        webhook = os.environ.get("SLACK_WEBHOOK_URL")
-        if webhook:
-            _post(webhook, {"text": f":warning: 메뉴봇 오류: {msg}"})
+        _post(webhook, {"text": f":warning: 메뉴봇 오류: {msg}"})
     except Exception as e:
         print(f"[warn] 경고 전송 실패: {e}", file=sys.stderr)
 
@@ -355,6 +361,11 @@ def main():
         state = load_state()
         if not test_mode and sent_today(state, now):
             print(f"[info] 오늘 이미 전송함({state.get('last_sent_kst')}) → Slack 경고 생략",
+                  file=sys.stderr)
+        # 전송 시각 전이면 경고 생략. 어차피 보내지 않는 시간이고 이후 폴링이 다시 조회함
+        # (2026-12-04 06:26 늦게 발화한 GitHub cron 에서 timed out 경고 발생, 09:05 정상 전송)
+        elif not test_mode and now.hour < SEND_AFTER_HOUR_KST:
+            print(f"[info] 아직 KST {now.hour}시(전송 {SEND_AFTER_HOUR_KST}시부터) → Slack 경고 생략",
                   file=sys.stderr)
         else:
             alert_slack(str(e))
