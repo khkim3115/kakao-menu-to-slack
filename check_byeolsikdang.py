@@ -16,7 +16,8 @@
      - SEND_AFTER_HOUR_KST 이전이면 보류 (Apify 호출 안 함)
   1) fetch_posts(): 유료 호출. 주 경로(apify/instagram-scraper)로 최근 게시물을 받고, 인스타 차단
      (no_items + requestErrorMessages)이나 오류면 폴백(apify/instagram-profile-scraper 의
-     latestPosts)으로 한 번 더 받는다. 둘 다 실패하면 채널에 하루 1회 '직접 확인' 안내 후 종료.
+     latestPosts)으로 한 번 더 받는다. 둘 다 실패하면 나와의 대화에 하루 1회 '직접 확인' 안내 후 종료
+     (공개 채널에는 보내지 않음).
   2) 각 게시물을 [observe] 로그로 남긴다(캡션 필터 튜닝용).
   3) select_menu_post(): type∈{Image,Sidecar} + 오늘(KST) 날짜 + 캡션 매치(메뉴판) +
      이미지 존재 → 최신 1건. 매치 안 되면 전송 안 함(임의 음식사진 자동 전송 금지).
@@ -31,6 +32,8 @@ check_menu.py 는 절대 수정하지 않고 헬퍼만 import 한다(import 는 
   APIFY_TOKEN         (필수)  Apify API 토큰 (Apify Console → Settings → API)
   SLACK_WEBHOOK_URL   (필수)  Slack Incoming Webhook URL
                               (워크플로 test 모드에서는 SLACK_WEBHOOK_URL_TEST=나와의 대화 로 주입)
+  SLACK_ALERT_WEBHOOK_URL (선택) 수집 실패 안내 전용 웹훅. 워크플로는 늘 SLACK_WEBHOOK_URL_TEST(나와의 대화)를 주입.
+                              없으면 안내를 보내지 않음(공개 채널로 돌려 보내지 않음)
   TEST_MODE           (선택)  "1"이면 캡션/중복/주말·공휴일 필터를 무시하고 최신 이미지 게시물을
                               강제 전송(배선 점검용). CLI 플래그 --test 와 동일.
   MENU_CAPTION_REQUIRE_ALL, MENU_CAPTION_REQUIRE_ANY  (선택)  캡션 필터 튜닝(쉼표 구분).
@@ -412,17 +415,18 @@ def post_slack(post, note=None):
 
 
 def alert_fetch_failed_once(state, now):
-    """주 경로·폴백 모두 실패한 날, 채널에 하루 1회만 '인스타에서 직접 확인' 안내를 보낸다.
+    """주 경로·폴백 모두 실패한 날, 하루 1회만 '인스타에서 직접 확인' 안내를 보낸다.
+    공개 채널이 아닌 SLACK_ALERT_WEBHOOK_URL(나와의 대화)로만 보냄. 없으면 로그만 남김.
 
-    장애가 길어도 폴링마다 채널을 도배하지 않도록 last_alert_kst 로 하루 1회 제한한다. 전송에
+    장애가 길어도 폴링마다 도배하지 않도록 last_alert_kst 로 하루 1회 제한한다. 전송에
     성공했을 때만 기록한다(실패하면 다음 폴링이 다시 시도). 기존 전송 기록(last_shortcode·
     last_sent_kst)은 보존해 중복 판정·하루 1건 캡에 영향을 주지 않는다(복구되면 그날 메뉴 전송)."""
     if (state.get("last_alert_kst") or "")[:10] == now.strftime("%Y-%m-%d"):
         print(f"[skip] 오늘 이미 실패 안내함({state.get('last_alert_kst')}) → 재안내 안 함")
         return
-    webhook = os.environ.get("SLACK_WEBHOOK_URL")
+    webhook = os.environ.get("SLACK_ALERT_WEBHOOK_URL")
     if not webhook:
-        print("[warn] SLACK_WEBHOOK_URL 미설정 → 실패 안내 생략", file=sys.stderr)
+        print("[warn] SLACK_ALERT_WEBHOOK_URL 미설정 → 실패 안내 생략", file=sys.stderr)
         return
     text = (f":warning: 별식당 오늘의 점심 ({now.month}/{now.day}, {WEEKDAYS_KO[now.weekday()]})"
             f" — 메뉴판을 자동으로 못 가져왔어요\n"
@@ -436,7 +440,7 @@ def alert_fetch_failed_once(state, now):
     if not 200 <= code < 300:
         print(f"[warn] 실패 안내 전송 실패 code={code} body={body!r}", file=sys.stderr)
         return
-    print("[alert] 채널에 실패 안내 전송(오늘 1회)")
+    print("[alert] 나와의 대화에 실패 안내 전송(오늘 1회)")
     _write_state({**state, "last_alert_kst": now.strftime("%Y-%m-%d %H:%M:%S")})
 
 

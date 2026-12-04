@@ -55,6 +55,8 @@ jobs:
           # 스팸과 운영 크레딧 소모를 피한다. 평시는 운영 시크릿.
           APIFY_TOKEN: ${{ (github.event_name == 'workflow_dispatch' && inputs.test == 'true' && secrets.APIFY_TOKEN_TEST != '') && secrets.APIFY_TOKEN_TEST || secrets.APIFY_TOKEN }}
           SLACK_WEBHOOK_URL: ${{ (github.event_name == 'workflow_dispatch' && inputs.test == 'true') && secrets.SLACK_WEBHOOK_URL_TEST || secrets.SLACK_WEBHOOK_URL }}
+          # 수집 실패 안내는 공유 채널 대신 늘 나와의 대화로 보냄
+          SLACK_ALERT_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL_TEST }}
           TEST_MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.test == 'true') && '1' || '0' }}
         run: python check_byeolsikdang.py
 
