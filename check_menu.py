@@ -246,10 +246,19 @@ def rehost_image(img):
                 print(f"[rehost][warn] git commit 실패 → 원본 URL 폴백: {commit.stderr.strip()}",
                       file=sys.stderr)
                 return None
-            push = _run_git(["push"], check=False)
-            if push.returncode != 0:
-                print(f"[rehost][warn] git push 실패 → 원본 URL 폴백: {push.stderr.strip()}",
+            # 별식당 워크플로와 같은 분에 push 하면 non-fast-forward 로 거부됨.
+            # 원격 커밋을 rebase 로 받은 뒤 재시도함(2026-12-07 중복 전송 건).
+            for attempt in range(1, 4):
+                push = _run_git(["push"], check=False)
+                if push.returncode == 0:
+                    break
+                print(f"[rehost][warn] git push 실패({attempt}/3): {push.stderr.strip()}",
                       file=sys.stderr)
+                if attempt < 3:
+                    _run_git(["pull", "--rebase", "--autostash"], check=False)
+                    time.sleep(2)
+            else:
+                print("[rehost][warn] git push 3회 실패 → 원본 URL 폴백", file=sys.stderr)
                 return None
         else:
             # 변경 없음(같은 이미지로 재실행 등) → 이미 이 이미지는 현재 HEAD(원격)에 존재.
