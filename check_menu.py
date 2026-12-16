@@ -26,6 +26,9 @@
                               (워크플로 test 모드에서는 SLACK_WEBHOOK_URL_TEST=나와의 대화 로 주입)
   SLACK_ALERT_WEBHOOK_URL (선택) 오류 경고 전용 웹훅. 워크플로는 늘 SLACK_WEBHOOK_URL_TEST(나와의 대화)를 주입.
                               없으면 경고를 보내지 않음(공개 채널로 돌려 보내지 않음)
+  NEXTALK_WEBHOOK_URL (선택)  NEX Talk 웹훅. 있으면 Slack 전송에 성공한 payload 를 이 주소로도 POST 함.
+                              실패해도 로그만 남김(Slack 전송, 상태 기록에 영향 없음).
+                              워크플로 test 모드에서는 NEXTALK_WEBHOOK_URL_TEST 를 주입(없으면 전송 안 함)
   CHANNEL_ID          (선택)  기본 "_xjxoPlG"
   TEST_MODE           (선택)  "1"이면 로고/중복/주말·공휴일 필터를 무시하고 현재 이미지를 강제 전송(배선 점검용)
   GITHUB_ACTIONS,
@@ -288,6 +291,23 @@ def _post(webhook, payload):
         return e.code, e.read().decode("utf-8", "replace")
 
 
+def mirror_nextalk(payload):
+    """Slack 에 보낸 payload 를 NEXTALK_WEBHOOK_URL 로 한 번 더 POST 함(미설정이면 생략).
+    실패해도 로그만 남기고 예외를 올리지 않음. Slack 전송, 상태 기록에 영향 없게 함."""
+    webhook = os.environ.get("NEXTALK_WEBHOOK_URL")
+    if not webhook:
+        return
+    try:
+        code, body = _post(webhook, payload)
+    except Exception as e:
+        print(f"[nextalk][warn] 전송 실패(무시): {e}", file=sys.stderr)
+        return
+    if 200 <= code < 300:
+        print("[nextalk] 전송 완료")
+    else:
+        print(f"[nextalk][warn] 전송 실패(무시) code={code} body={body[:300]!r}", file=sys.stderr)
+
+
 def post_slack(img, note=None, hosted_url=None):
     """Incoming Webhook으로 메뉴 전송. 관대한 형식부터 순서대로 시도(첫 성공에서 종료).
 
@@ -329,6 +349,7 @@ def post_slack(img, note=None, hosted_url=None):
         code, body = _post(webhook, payload)
         if 200 <= code < 300:
             print(f"[slack] 전송 완료 ({label})")
+            mirror_nextalk(payload)
             return
         last = (label, code, body)
         print(f"[slack][warn] {label} 실패 code={code} body={body!r} → 다음 방식 시도", file=sys.stderr)

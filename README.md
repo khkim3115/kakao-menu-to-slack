@@ -64,6 +64,10 @@ gh repo create kakao-menu-to-slack --public --source=. --push
 - (선택) `SLACK_WEBHOOK_URL_TEST`: 나와의 대화 웹훅. test 실행 결과와 메뉴봇 오류 경고가 여기로 감.
   없으면 오류 경고는 보내지 않고 Actions 로그에만 남음(공개 채널에는 오류를 보내지 않음).
   오류 경고는 09시(전송 시작) 이후이고 오늘 메뉴를 아직 안 보낸 경우에만 감.
+- (선택) `NEXTALK_WEBHOOK_URL`: NEX Talk 웹훅. 등록하면 Slack 전송에 성공한 메뉴 메시지(같은 payload)를
+  이 주소로도 POST 함. 카카오, 별식당 둘 다 해당함. NEX Talk 전송이 실패해도 Slack 전송과 상태 기록은
+  그대로이고 Actions 로그에 `[nextalk][warn]` 만 남음. 오류 경고, 수집 실패 안내는 보내지 않음.
+  - test 실행은 운영 주소 대신 `NEXTALK_WEBHOOK_URL_TEST` 로 감. 이 시크릿이 없으면 NEX Talk 로는 보내지 않음.
 
 ### 4. 배선 테스트 (즉시)
 레포 → **Actions → kakao-menu-to-slack → Run workflow** → **test = `true`** 로 실행.
@@ -79,6 +83,9 @@ SLACK_WEBHOOK_URL="https://hooks.slack.com/services/..." python check_menu.py --
 
 # 전송 없이 현재 프로필 상태만 관찰 (id/path/logo 여부 확인)
 python check_menu.py        # SLACK_WEBHOOK_URL 없이 실행하면 로고일 땐 그냥 skip 로그만 출력
+
+# 단위 테스트 (로컬 HTTP 서버로 Slack, NEX Talk 전송 확인. 외부 전송 없음)
+python -m unittest discover -s tests
 ```
 
 ---
@@ -238,6 +245,7 @@ KNOWN_LOGOS = [
      없으면 `APIFY_TOKEN` 으로 폴백.
    - (기존) `SLACK_WEBHOOK_URL_TEST` — test 실행은 나와의 대화로 전송(공유 채널 스팸 방지).
      수집 실패 안내도 여기로 감. 없으면 안내는 보내지 않고 Actions 로그에만 남음.
+   - (선택) `NEXTALK_WEBHOOK_URL`: 카카오 봇과 동일 시크릿 재사용. 동작은 위 '3. Webhook URL 을 GitHub Secret 으로 등록' 참고.
 3. **배선 테스트**: 레포 → Actions → **byeolsikdang-menu-to-slack → Run workflow → test = `true`**.
    오늘 메뉴판(없으면 최신 이미지)이 (테스트 웹훅으로) 도착하면 Apify·파싱·전송 경로 정상.
 4. **cron-job.org 잡 등록**(필수): GitHub cron 단독으로는 발화가 안 되는 날이 있다 —
@@ -290,6 +298,7 @@ kakao-menu-to-slack/
 ├─ state/
 │  ├─ last_seen.json                 # (카카오) 마지막으로 보낸 이미지
 │  └─ byeolsikdang_last_seen.json    # (별식당) 마지막으로 보낸 게시물(shortcode 키)
+├─ tests/test_nextalk.py             # NEX Talk 동시 전송 단위 테스트(python -m unittest discover -s tests)
 ├─ docs/superpowers/                 # 설계 스펙 / 구현 계획 문서
 ├─ .gitignore
 └─ README.md
