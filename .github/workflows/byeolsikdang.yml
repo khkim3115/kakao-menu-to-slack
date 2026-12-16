@@ -57,6 +57,9 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ (github.event_name == 'workflow_dispatch' && inputs.test == 'true') && secrets.SLACK_WEBHOOK_URL_TEST || secrets.SLACK_WEBHOOK_URL }}
           # 수집 실패 안내는 공유 채널 대신 늘 나와의 대화로 보냄
           SLACK_ALERT_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL_TEST }}
+          # NEX Talk 동시 전송(시크릿이 비어 있으면 생략). test 실행은 운영 주소로 보내지 않고
+          # NEXTALK_WEBHOOK_URL_TEST 로 보냄(미등록이면 빈 값이라 전송 안 함)
+          NEXTALK_WEBHOOK_URL: ${{ secrets[(github.event_name == 'workflow_dispatch' && inputs.test == 'true') && 'NEXTALK_WEBHOOK_URL_TEST' || 'NEXTALK_WEBHOOK_URL'] }}
           TEST_MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.test == 'true') && '1' || '0' }}
         run: python check_byeolsikdang.py
 

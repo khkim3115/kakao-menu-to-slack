@@ -34,6 +34,9 @@ check_menu.py 는 절대 수정하지 않고 헬퍼만 import 한다(import 는 
                               (워크플로 test 모드에서는 SLACK_WEBHOOK_URL_TEST=나와의 대화 로 주입)
   SLACK_ALERT_WEBHOOK_URL (선택) 수집 실패 안내 전용 웹훅. 워크플로는 늘 SLACK_WEBHOOK_URL_TEST(나와의 대화)를 주입.
                               없으면 안내를 보내지 않음(공개 채널로 돌려 보내지 않음)
+  NEXTALK_WEBHOOK_URL (선택)  NEX Talk 웹훅. 있으면 Slack 전송에 성공한 payload 를 이 주소로도 POST 함
+                              (check_menu.mirror_nextalk). 실패해도 로그만 남김. 수집 실패 안내는 보내지 않음.
+                              워크플로 test 모드에서는 NEXTALK_WEBHOOK_URL_TEST 를 주입(없으면 전송 안 함)
   TEST_MODE           (선택)  "1"이면 캡션/중복/주말·공휴일 필터를 무시하고 최신 이미지 게시물을
                               강제 전송(배선 점검용). CLI 플래그 --test 와 동일.
   MENU_CAPTION_REQUIRE_ALL, MENU_CAPTION_REQUIRE_ANY  (선택)  캡션 필터 튜닝(쉼표 구분).
@@ -59,7 +62,8 @@ from datetime import datetime, timezone, timedelta
 
 # check_menu.py 의 검증된 헬퍼 재사용(수정 없음). import 는 부수효과가 없다
 # (check_menu 의 실행부는 `if __name__ == "__main__"` 아래라 안전).
-from check_menu import KST, WEEKDAYS_KO, rest_day_reason, sent_today, _post, to_https
+from check_menu import (KST, WEEKDAYS_KO, rest_day_reason, sent_today, _post, to_https,
+                        mirror_nextalk)
 
 PROFILE_URL = os.environ.get("BYEOLSIKDANG_PROFILE_URL",
                              "https://www.instagram.com/byeolsikdang/")
@@ -405,6 +409,7 @@ def post_slack(post, note=None):
         code, body = _post(webhook, payload)
         if 200 <= code < 300:
             print(f"[slack] 전송 완료 ({label})")
+            mirror_nextalk(payload)
             return
         last = (label, code, body)
         print(f"[slack][warn] {label} 실패 code={code} body={body!r} → 다음 방식 시도",
