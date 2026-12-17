@@ -7,7 +7,8 @@
   0) 주말·한국 공휴일이면 즉시 종료한다(식당이 휴일에 이미지를 바꿔도 전송 안 함).
   1) 공개 API(로그인 불필요)에서 현재 채널 프로필 이미지를 읽는다.
      일시 무응답에 대비해 2회 재시도함. 끝내 실패하면 전송 시각(9시) 이후이고
-     오늘 메뉴를 아직 안 보낸 경우에만 나와의 대화로 경고(공개 채널에는 보내지 않음).
+     오늘 메뉴를 아직 안 보낸 경우에만 나와의 대화로 경고하고 실행 실패(exit 1)로 끝냄
+     (공개 채널에는 보내지 않음). 그 밖의 경우는 경고 주석만 남기고 exit 0.
   2) 회사 로고(등록된 목록)면 무시한다(= 메뉴 아님).
   3) 직전에 보낸 이미지와 다른 새 이미지면 = 오늘의 메뉴 → Slack 전송 후 상태 저장.
      단, 오늘 이미 보냈으면 이미지가 또 바뀌어도 보내지 않는다(하루 1건).
@@ -89,6 +90,11 @@ def rest_day_reason(now):
 
 def to_https(url):
     return re.sub(r"^http://", "https://", url) if url else url
+
+
+def _gha_escape(s):
+    """GitHub Actions 워크플로 명령(::error::) 메시지 이스케이프."""
+    return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def http_get(url, accept="application/json"):
@@ -387,19 +393,20 @@ def main():
         img = get_profile_image_with_retry()
     except Exception as e:
         print(f"[error] 프로필 이미지 조회 실패: {e}", file=sys.stderr)
-        # 오늘 메뉴를 이미 보냈으면 채널 경고 생략(실행 실패로만 남김)
         state = load_state()
+        # 보낼 것이 없는 시간의 실패는 경고, 실행 실패 모두 생략하고 주석만 남김.
+        # 다음 폴링이 다시 조회함. 11/25~12/17 실패 13건 중 10건이 이 경우였음
         if not test_mode and sent_today(state, now):
-            print(f"[info] 오늘 이미 전송함({state.get('last_sent_kst')}) → Slack 경고 생략",
-                  file=sys.stderr)
-        # 전송 시각 전이면 경고 생략. 어차피 보내지 않는 시간이고 이후 폴링이 다시 조회함
-        # (2026-12-04 06:26 늦게 발화한 GitHub cron 에서 timed out 경고 발생, 09:05 정상 전송)
+            skip = f"오늘 이미 전송함({state.get('last_sent_kst')})"
+        # 2026-12-04 06:26 늦게 발화한 GitHub cron 에서 timed out 경고 발생, 09:05 정상 전송
         elif not test_mode and now.hour < SEND_AFTER_HOUR_KST:
-            print(f"[info] 아직 KST {now.hour}시(전송 {SEND_AFTER_HOUR_KST}시부터) → Slack 경고 생략",
-                  file=sys.stderr)
+            skip = f"아직 KST {now.hour}시(전송 {SEND_AFTER_HOUR_KST}시부터)"
         else:
             alert_slack(str(e))
-        sys.exit(1)
+            sys.exit(1)
+        print(f"[info] {skip} → Slack 경고 생략, 실행 성공으로 종료", file=sys.stderr)
+        print(f"::warning title=카카오 조회 실패(영향 없음)::{_gha_escape(f'{skip}. {e}')}")
+        return
 
     print(f"[observe] {now:%Y-%m-%d %H:%M:%S} KST "
           f"source={img.get('source')} id={img.get('id')} path={img.get('path')} "
