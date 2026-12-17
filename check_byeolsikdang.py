@@ -63,7 +63,7 @@ from datetime import datetime, timezone, timedelta
 # check_menu.py 의 검증된 헬퍼 재사용(수정 없음). import 는 부수효과가 없다
 # (check_menu 의 실행부는 `if __name__ == "__main__"` 아래라 안전).
 from check_menu import (KST, WEEKDAYS_KO, rest_day_reason, sent_today, _post, to_https,
-                        mirror_nextalk)
+                        mirror_nextalk, _gha_escape)
 
 PROFILE_URL = os.environ.get("BYEOLSIKDANG_PROFILE_URL",
                              "https://www.instagram.com/byeolsikdang/")
@@ -447,11 +447,6 @@ def alert_fetch_failed_once(state, now):
         return
     print("[alert] 나와의 대화에 실패 안내 전송(오늘 1회)")
     _write_state({**state, "last_alert_kst": now.strftime("%Y-%m-%d %H:%M:%S")})
-
-
-def _gha_escape(s):
-    """GitHub Actions 워크플로 명령(::error::) 메시지 이스케이프."""
-    return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 # ---------------------------------------------------------------------------
