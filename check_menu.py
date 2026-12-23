@@ -7,8 +7,9 @@
   0) 주말·한국 공휴일이면 즉시 종료한다(식당이 휴일에 이미지를 바꿔도 전송 안 함).
   1) 공개 API(로그인 불필요)에서 현재 채널 프로필 이미지를 읽는다.
      일시 무응답에 대비해 2회 재시도함. 끝내 실패하면 전송 시각(9시) 이후이고
-     오늘 메뉴를 아직 안 보낸 경우에만 나와의 대화로 경고하고 실행 실패(exit 1)로 끝냄
-     (공개 채널에는 보내지 않음). 그 밖의 경우는 경고 주석만 남기고 exit 0.
+     오늘 메뉴를 아직 안 보낸 상태로 두 번 연속 실패한 경우에만 나와의 대화로 경고하고
+     실행 실패(exit 1)로 끝냄(공개 채널에는 보내지 않음). 첫 번째 실패는 상태 파일에 기록함.
+     그 밖의 경우는 경고 주석만 남기고 exit 0.
   2) 회사 로고(등록된 목록)면 무시한다(= 메뉴 아님).
   3) 직전에 보낸 이미지와 다른 새 이미지면 = 오늘의 메뉴 → Slack 전송 후 상태 저장.
      단, 오늘 이미 보냈으면 이미지가 또 바뀌어도 보내지 않는다(하루 1건).
@@ -182,10 +183,16 @@ def load_state():
         return {}
 
 
+def _write_state(state):
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    with open(STATE_PATH, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
 def save_state(img, sent_kst=None):
     """마지막으로 처리한 이미지를 기록. sent_kst 를 주면 전송 시각은 그 값을 유지
     (= 전송 없이 '본 것'만 기록하는 하루 1건 캡 경로용)."""
-    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
     now = datetime.now(KST)
     state = {
         "last_key": img_key(img),
@@ -194,10 +201,13 @@ def save_state(img, sent_kst=None):
         "last_image_url": img.get("url"),
         "last_sent_kst": sent_kst or now.strftime("%Y-%m-%d %H:%M:%S"),
     }
-    with open(STATE_PATH, "w", encoding="utf-8") as f:
-        json.dump(state, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    _write_state(state)
     print(f"[state] 저장 완료: last_key={state['last_key']}")
+
+
+# 러너에는 git 사용자 정보가 없음. commit 뿐 아니라 rebase(pull --rebase)에도 필요함
+GIT_IDENTITY = ["-c", "user.name=github-actions[bot]",
+                "-c", "user.email=github-actions[bot]@users.noreply.github.com"]
 
 
 def _run_git(args, check=True):
@@ -248,9 +258,7 @@ def rehost_image(img):
         _run_git(["add", "images"])
         if _run_git(["diff", "--cached", "--quiet"], check=False).returncode != 0:
             commit = _run_git(
-                ["-c", "user.name=github-actions[bot]",
-                 "-c", "user.email=github-actions[bot]@users.noreply.github.com",
-                 "commit", "-m", f"menu image {name}"], check=False)
+                [*GIT_IDENTITY, "commit", "-m", f"menu image {name}"], check=False)
             if commit.returncode != 0:
                 print(f"[rehost][warn] git commit 실패 → 원본 URL 폴백: {commit.stderr.strip()}",
                       file=sys.stderr)
@@ -264,7 +272,14 @@ def rehost_image(img):
                 print(f"[rehost][warn] git push 실패({attempt}/3): {push.stderr.strip()}",
                       file=sys.stderr)
                 if attempt < 3:
-                    _run_git(["pull", "--rebase", "--autostash"], check=False)
+                    pull = _run_git([*GIT_IDENTITY, "pull", "--rebase", "--autostash"],
+                                    check=False)
+                    if pull.returncode != 0:
+                        print(f"[rehost][warn] git pull --rebase 실패: {pull.stderr.strip()}",
+                              file=sys.stderr)
+                        # 멈춘 rebase 를 두면 detached HEAD 가 되어 뒤의 state push 도 실패함
+                        # (2026-12-23 링크만 전송, 상태 미저장)
+                        _run_git(["rebase", "--abort"], check=False)
                     time.sleep(2)
             else:
                 print("[rehost][warn] git push 3회 실패 → 원본 URL 폴백", file=sys.stderr)
@@ -401,16 +416,26 @@ def main():
         # 2026-12-04 06:26 늦게 발화한 GitHub cron 에서 timed out 경고 발생, 09:05 정상 전송
         elif not test_mode and now.hour < SEND_AFTER_HOUR_KST:
             skip = f"아직 KST {now.hour}시(전송 {SEND_AFTER_HOUR_KST}시부터)"
+        # 첫 번째 실패는 대개 다음 폴링에서 복구되므로 기록만 함(2026-12-22 09:05 실패, 09:20 전송)
+        elif not test_mode and (state.get("last_fetch_fail_kst") or "")[:10] != f"{now:%Y-%m-%d}":
+            _write_state({**state, "last_fetch_fail_kst": f"{now:%Y-%m-%d %H:%M:%S}"})
+            skip = "첫 번째 실패, 다음 폴링도 실패하면 경고"
         else:
             alert_slack(str(e))
             sys.exit(1)
         print(f"[info] {skip} → Slack 경고 생략, 실행 성공으로 종료", file=sys.stderr)
-        print(f"::warning title=카카오 조회 실패(영향 없음)::{_gha_escape(f'{skip}. {e}')}")
+        print(f"::warning title=카카오 조회 실패::{_gha_escape(f'{skip}. {e}')}")
         return
 
     print(f"[observe] {now:%Y-%m-%d %H:%M:%S} KST "
           f"source={img.get('source')} id={img.get('id')} path={img.get('path')} "
           f"logo={is_logo(img)} url={img.get('url')}")
+
+    # 조회에 성공하면 연속 실패 기록을 지움
+    if not test_mode:
+        state = load_state()
+        if state.pop("last_fetch_fail_kst", None):
+            _write_state(state)
 
     if test_mode:
         print("[test] TEST_MODE — 로고/중복 필터를 무시하고 강제 전송")
