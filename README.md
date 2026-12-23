@@ -64,8 +64,8 @@ gh repo create kakao-menu-to-slack --public --source=. --push
 - (선택) `SLACK_WEBHOOK_URL_TEST`: 나와의 대화 웹훅. test 실행 결과와 메뉴봇 오류 경고가 여기로 감.
   없으면 오류 경고는 보내지 않고 Actions 로그에만 남음(공개 채널에는 오류를 보내지 않음).
   오류 경고는 09시(전송 시작) 이후이고 오늘 메뉴를 아직 안 보낸 경우에만 감.
-- (선택) `NEXTALK_WEBHOOK_URL`: NEX Talk 웹훅. 등록하면 Slack 전송에 성공한 메뉴 메시지(같은 payload)를
-  이 주소로도 POST 함. 카카오, 별식당 둘 다 해당함. NEX Talk 전송이 실패해도 Slack 전송과 상태 기록은
+- (선택) `NEXTALK_WEBHOOK_URL`: NEX Talk 웹훅. 등록하면 Slack 전송에 성공한 메뉴 메시지를
+  이 주소로도 보냄(글은 `{"text"}`, 사진은 파일로 첨부. 사진을 못 받으면 글만). 카카오, 별식당 둘 다 해당함. NEX Talk 전송이 실패해도 Slack 전송과 상태 기록은
   그대로이고 Actions 로그에 `[nextalk][warn]` 만 남음. 오류 경고, 수집 실패 안내는 보내지 않음.
   - test 실행은 운영 주소 대신 `NEXTALK_WEBHOOK_URL_TEST` 로 감. 이 시크릿이 없으면 NEX Talk 로는 보내지 않음.
 
