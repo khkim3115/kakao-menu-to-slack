@@ -200,6 +200,11 @@ def save_state(img, sent_kst=None):
     print(f"[state] 저장 완료: last_key={state['last_key']}")
 
 
+# 러너에는 git 사용자 정보가 없음. commit 뿐 아니라 rebase(pull --rebase)에도 필요함
+GIT_IDENTITY = ["-c", "user.name=github-actions[bot]",
+                "-c", "user.email=github-actions[bot]@users.noreply.github.com"]
+
+
 def _run_git(args, check=True):
     """repo 루트에서 git 실행. capture_output 로 (returncode/stdout/stderr) 반환."""
     return subprocess.run(["git", *args], cwd=REPO_ROOT,
@@ -248,9 +253,7 @@ def rehost_image(img):
         _run_git(["add", "images"])
         if _run_git(["diff", "--cached", "--quiet"], check=False).returncode != 0:
             commit = _run_git(
-                ["-c", "user.name=github-actions[bot]",
-                 "-c", "user.email=github-actions[bot]@users.noreply.github.com",
-                 "commit", "-m", f"menu image {name}"], check=False)
+                [*GIT_IDENTITY, "commit", "-m", f"menu image {name}"], check=False)
             if commit.returncode != 0:
                 print(f"[rehost][warn] git commit 실패 → 원본 URL 폴백: {commit.stderr.strip()}",
                       file=sys.stderr)
@@ -264,7 +267,14 @@ def rehost_image(img):
                 print(f"[rehost][warn] git push 실패({attempt}/3): {push.stderr.strip()}",
                       file=sys.stderr)
                 if attempt < 3:
-                    _run_git(["pull", "--rebase", "--autostash"], check=False)
+                    pull = _run_git([*GIT_IDENTITY, "pull", "--rebase", "--autostash"],
+                                    check=False)
+                    if pull.returncode != 0:
+                        print(f"[rehost][warn] git pull --rebase 실패: {pull.stderr.strip()}",
+                              file=sys.stderr)
+                        # 멈춘 rebase 를 두면 detached HEAD 가 되어 뒤의 state push 도 실패함
+                        # (2026-12-23 링크만 전송, 상태 미저장)
+                        _run_git(["rebase", "--abort"], check=False)
                     time.sleep(2)
             else:
                 print("[rehost][warn] git push 3회 실패 → 원본 URL 폴백", file=sys.stderr)
