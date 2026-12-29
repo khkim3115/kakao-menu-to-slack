@@ -28,7 +28,7 @@
                               (워크플로 test 모드에서는 SLACK_WEBHOOK_URL_TEST=나와의 대화 로 주입)
   SLACK_ALERT_WEBHOOK_URL (선택) 오류 경고 전용 웹훅. 워크플로는 늘 SLACK_WEBHOOK_URL_TEST(나와의 대화)를 주입.
                               없으면 경고를 보내지 않음(공개 채널로 돌려 보내지 않음)
-  NEXTALK_WEBHOOK_URL (선택)  NEX Talk 웹훅. 있으면 Slack 전송에 성공한 payload 를 이 주소로도 POST 함.
+  NEXTALK_WEBHOOK_URL (선택)  NEX Talk 웹훅. 있으면 Slack 전송에 성공한 메뉴를 이 주소로도 보냄(글과 사진 파일).
                               실패해도 로그만 남김(Slack 전송, 상태 기록에 영향 없음).
                               워크플로 test 모드에서는 NEXTALK_WEBHOOK_URL_TEST 를 주입(없으면 전송 안 함)
   CHANNEL_ID          (선택)  기본 "_xjxoPlG"
@@ -44,6 +44,7 @@ import re
 import sys
 import json
 import time
+import uuid
 import subprocess
 import urllib.request
 import urllib.error
@@ -312,14 +313,51 @@ def _post(webhook, payload):
         return e.code, e.read().decode("utf-8", "replace")
 
 
+NEXTALK_IMAGE_TYPES = ("image/jpeg", "image/png", "image/gif")
+
+
+def _nextalk_text(payload):
+    """Slack payload 의 글을 NEX Talk 글로 바꿈. <주소|이름> 은 '이름: 주소'."""
+    section = next((b["text"]["text"] for b in payload.get("blocks", []) if b.get("type") == "section"),
+                   payload["text"])
+    return re.sub(r"<(https?://[^|>]+)\|([^>]+)>", r"\2: \1", section)
+
+
+def _nextalk_request(webhook, payload):
+    """NEX Talk 웹훅 요청. 글은 {"text"}, 사진은 multipart 의 image 파일로 보냄(사진 주소는 받지 않음)."""
+    data = json.dumps({"text": _nextalk_text(payload)}, ensure_ascii=False).encode("utf-8")
+    ctype = "application/json"
+    image_url = next((b["image_url"] for b in payload.get("blocks", []) if b.get("type") == "image"), None)
+    if image_url:
+        try:
+            req = urllib.request.Request(image_url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                image, image_type = r.read(), r.headers.get_content_type()
+            if image_type not in NEXTALK_IMAGE_TYPES:
+                raise ValueError(f"지원하지 않는 형식 {image_type}")
+        except Exception as e:  # 사진을 못 받으면 글만 보냄
+            print(f"[nextalk][warn] 사진 받기 실패, 글만 전송: {e}", file=sys.stderr)
+        else:
+            boundary = uuid.uuid4().hex
+            data = (f'--{boundary}\r\nContent-Disposition: form-data; name="payload"\r\n'
+                    f"Content-Type: application/json\r\n\r\n").encode() + data + (
+                    f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="menu"\r\n'
+                    f"Content-Type: {image_type}\r\n\r\n").encode() + image + f"\r\n--{boundary}--\r\n".encode()
+            ctype = f"multipart/form-data; boundary={boundary}"
+    return urllib.request.Request(webhook, data=data, headers={"Content-Type": ctype}, method="POST")
+
+
 def mirror_nextalk(payload):
-    """Slack 에 보낸 payload 를 NEXTALK_WEBHOOK_URL 로 한 번 더 POST 함(미설정이면 생략).
+    """Slack 에 보낸 payload 를 NEXTALK_WEBHOOK_URL 로도 보냄(NEX Talk 형식으로 바꿈, 미설정이면 생략).
     실패해도 로그만 남기고 예외를 올리지 않음. Slack 전송, 상태 기록에 영향 없게 함."""
     webhook = os.environ.get("NEXTALK_WEBHOOK_URL")
     if not webhook:
         return
     try:
-        code, body = _post(webhook, payload)
+        with urllib.request.urlopen(_nextalk_request(webhook, payload), timeout=20) as r:
+            code, body = r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        code, body = e.code, e.read().decode("utf-8", "replace")
     except Exception as e:
         print(f"[nextalk][warn] 전송 실패(무시): {e}", file=sys.stderr)
         return
